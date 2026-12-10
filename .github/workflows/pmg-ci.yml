@@ -8,7 +8,7 @@ name: PMG CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, main]
   pull_request:
   workflow_dispatch:
 
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       # v2 tag pinned to its commit. Bump with: git ls-remote https://github.com/safedep/pmg refs/tags/v2
-      - uses: safedep/pmg@089142e28961c08c6f2bde4c4668ca49a3dfa7d6 # v2
+      - uses: safedep/pmg@2551523c3d610db677ecf176688c01c9c59e0300 # v2
         with:
           api-key: ${{ secrets.SAFEDEP_API_KEY }}
           tenant-id: ${{ secrets.SAFEDEP_TENANT_ID }}
@@ -44,7 +44,7 @@ jobs:
         working-directory: app-python
     steps:
       - uses: actions/checkout@v6
-      - uses: safedep/pmg@089142e28961c08c6f2bde4c4668ca49a3dfa7d6 # v2
+      - uses: safedep/pmg@2551523c3d610db677ecf176688c01c9c59e0300 # v2
         with:
           api-key: ${{ secrets.SAFEDEP_API_KEY }}
           tenant-id: ${{ secrets.SAFEDEP_TENANT_ID }}

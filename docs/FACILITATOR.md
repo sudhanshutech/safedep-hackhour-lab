@@ -4,7 +4,7 @@ Maps the hack hour flow to README steps. Times are a budget, not a script.
 
 | Min | Flow step | What you do | README |
 |---|---|---|---|
-| 0-5 | 1. What we do and why | Recent hits (Shai-Hulud, litellm 1.82.8, telnyx). Install = arbitrary code exec. | README table "Where each layer sits" |
+| 0-5 | 1. What we do and why | Recent hits (Shai-Hulud, litellm 1.82.8, telnyx). Install = arbitrary code exec. | README table "Where the install happens / What protects it" (top of the README) |
 | 5-10 | 2. Threat protection flow | Threat intel -> cooldown -> sandbox (opt-in) -> audit log. Malicious vs suspicious vs cooldown. | README 1 + 2 on your screen |
 | 10-15 | 3. Walkthrough | Fresh terminal: install, doctor, block, events. | README 0, 1, audit log |
 | 15-25 | 4. Hands-on setup | Everyone: install pmg, sign in to app.safedep.io, trial on. Bring-your-own-repo folks run `npm install` in their repo. | README 0, 1 |
@@ -19,7 +19,7 @@ Maps the hack hour flow to README steps. Times are a budget, not a script.
 
 - [ ] Walk README 0-5 on a clean WSL/Linux and a Mac. Note anything that fails.
 - [ ] Confirm `safedep-test-pkg@0.1.3` / `==0.0.4` still flagged (README step 1).
-- [ ] Push this repo as a public template so attendees can "Use this template" instead of cloning + re-pushing.
+- [ ] Keep this repo public so attendees can fork it (README "Get the lab" and step 6). Remind them to enable workflows in the Actions tab of the fork.
 - [ ] Pre-create the trial flow and check how long activation takes; if slow, hand out a shared demo tenant.
 - [ ] Conference wifi: pre-warm nothing. Cached tarballs bypass pmg, so attendees need network. Have a hotspot.
 - [ ] Confirm the team-plan discount / OSS offer and a redemption link.

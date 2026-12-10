@@ -11,5 +11,9 @@ They only live here as payloads; nothing in app-node/ or app-python/ on main dep
 | policy-block | app-node: + left-pad@1.3.0 | passes, until you add a block rule for pkg:npm/left-pad in SafeDep Cloud |
 | clean-add | app-node: + dayjs@1.11.13 | passes |
 
-Regenerate a lockfile (no pmg in the way, metadata only):
-`command npm install --package-lock-only --ignore-scripts --save-exact <pkg>`
+Regenerate a lockfile (no pmg in the way, metadata only). `command npm` is not enough, because the pmg shim directory is still first in `PATH`. Remove the pmg shim directories from `PATH` for one npm run:
+
+```bash
+env PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'pmg/bin$' | paste -sd: -)" \
+  npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact <pkg>
+```

@@ -18,7 +18,7 @@ on:
           - npm-cooldown
           - npm-cloud-policy
       package:
-        description: "Only for npm-cooldown / npm-cloud-policy: name@version to install"
+        description: "Only for npm-cooldown / npm-cloud-policy: name@version to install. For npm-cooldown, pass a version published in the last 2 days. The default left-pad@1.3.0 is old and works only for npm-cloud-policy."
         required: false
         default: left-pad@1.3.0
       paranoid:
@@ -34,8 +34,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check the package input for npm-cooldown
+        if: inputs.scenario == 'npm-cooldown' && inputs.package == 'left-pad@1.3.0'
+        run: |
+          echo "::error title=npm-cooldown needs a fresh version::left-pad@1.3.0 is old, so the cooldown does not block it. Pass a version published in the last 2 days, for example: gh workflow run \"PMG attack simulation\" -f scenario=npm-cooldown -f package=<pkg>@<version>. Find one with: curl -s https://registry.npmjs.org/<pkg> | jq '.time' | tail -5"
+          exit 1
       - uses: actions/checkout@v6
-      - uses: safedep/pmg@089142e28961c08c6f2bde4c4668ca49a3dfa7d6 # v2
+      - uses: safedep/pmg@2551523c3d610db677ecf176688c01c9c59e0300 # v2
         with:
           api-key: ${{ secrets.SAFEDEP_API_KEY }}
           tenant-id: ${{ secrets.SAFEDEP_TENANT_ID }}

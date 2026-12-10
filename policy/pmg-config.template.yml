@@ -1,4 +1,5 @@
-# Copied from github.com/safedep/pmg (Apache-2.0), config/config.template.yml. Fallback for scenario 05 only.
+# Copied from github.com/safedep/pmg (Apache-2.0), config/config.template.yml. For reference only.
+# pmg setup install writes your own config.yml. Open it with: pmg config edit
 # PMG configuration template. Customize this file as needed.
 # https://github.com/safedep/pmg
 
