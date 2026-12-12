@@ -184,7 +184,7 @@ git checkout -
 
 No `gh`? Open the PR from the link `git push` prints.
 
-The SafeDep check on the PR fails, and so does the PMG CI job (next step). Other ready-made PRs, same commands with a different folder name:
+The SafeDep check on the PR fails, and so does the CI job (next step). Other ready-made PRs, same commands with a different folder name:
 
 | `pr-demos/` folder | Change | Expected |
 |---|---|---|
@@ -208,8 +208,8 @@ Or use your fork's **Settings → Secrets and variables → Actions**.
 
 Workflows in this repo:
 
-- **PMG CI** (`pmg-ci.yml`) runs on every push and PR. `npm ci` and `pip install` go through pmg.
-- **PMG attack simulation** (`pmg-attack-sim.yml`) is manual. It tries to install something bad in CI:
+- **CI** (`ci.yml`) is the production-style pipeline: install, lint and test both apps on every PR and push, with pmg as one step at the top. It works with OIDC (no stored key) or the API key secrets.
+- **PMG attack simulation** (`demo-attack-sim.yml`) is manual. It tries to install something bad in CI:
 
 ```bash
 gh workflow run "PMG attack simulation" -f scenario=npm-malware
@@ -230,16 +230,16 @@ Adding this to your own workflow takes two lines:
 
 ### Docker
 
-Your machine's pmg can't see installs inside `docker build`, because each `RUN` step runs in its own container. So pmg goes into the image. [`docker/Dockerfile.node`](docker/Dockerfile.node) copies pmg from `ghcr.io/safedep/pmg`, runs `pmg setup install --system`, and puts its wrappers first on `PATH`. Plain `RUN npm ci` lines are then checked.
+Your machine's pmg can't see installs inside `docker build`, because each `RUN` step runs in its own container. So pmg goes into the image. [`docker/demo/Dockerfile.node`](docker/demo/Dockerfile.node) copies pmg from `ghcr.io/safedep/pmg`, runs `pmg setup install --system`, and puts its wrappers first on `PATH`. Plain `RUN npm ci` lines are then checked.
 
 ```bash
 cd ~/safedep-hackhour-lab
 
 # clean build
-docker build -f docker/Dockerfile.node -t hackhour-node:pmg .
+docker build -f docker/demo/Dockerfile.node -t hackhour-node:pmg .
 
 # build that pulls in the test package: fails at the install step
-docker build -f docker/Dockerfile.node --build-arg DEMO_MALWARE=1 \
+docker build -f docker/demo/Dockerfile.node --build-arg DEMO_MALWARE=1 \
   --secret id=safedep_api_key,env=SAFEDEP_API_KEY \
   --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID \
   -t hackhour-node:bad .
@@ -323,7 +323,21 @@ pmg cloud sync --require-policy
 
 A block rule overrides local exceptions. A trust rule (`safedep policy rule create --trust ...`) can waive a cooldown or a non-verified finding, but never verified malware.
 
-## 10. See everything in one place
+## 10. Production setup: what you'd actually commit
+
+Everything above with `demo` in the name exists to show a block. These files are the ones to copy into your own repo:
+
+| File | What it is |
+|---|---|
+| `.github/workflows/ci.yml` | CI with pmg as one step: OIDC or API key, pinned actions, no dependency cache (so every download is checked) |
+| `.github/workflows/release.yml` | Builds the base image and the app image, smoke-tests them, pushes to GHCR |
+| `docker/base.Dockerfile` | Company base image: Node 22 slim + CA certificates + pmg system install |
+| `docker/app.Dockerfile` | The app, `FROM` the base, non-root, API key passed only as a build secret |
+| `deploy/k8s/` | Kustomize base and a `prod` overlay: Deployment with pmg locked on through a managed config |
+
+See [deploy/README.md](deploy/README.md) to build and deploy it locally.
+
+## 11. See everything in one place
 
 At app.safedep.io you can now see your laptop, your agent, CI runs, Docker builds, Kubernetes workloads, PR scans and policy hits, all in one view. From the terminal:
 

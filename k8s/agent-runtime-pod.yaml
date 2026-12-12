@@ -1,4 +1,4 @@
-# Runs the image built from docker/Dockerfile.node (pmg baked in, shims on PATH).
+# Runs the image built from docker/demo/Dockerfile.node (pmg baked in, shims on PATH).
 # Stands in for an agent or notebook pod that installs packages at runtime.
 # No `pmg` prefix anywhere: plain `npm install` is intercepted by the shim.
 #

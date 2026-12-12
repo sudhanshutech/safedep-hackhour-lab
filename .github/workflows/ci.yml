@@ -1,0 +1,96 @@
+# Production CI: what a real repo commits. Test both apps on every PR and on
+# every push to master. pmg is one step at the top of each job; every npm/pip
+# download after it goes through pmg, and a malicious or policy-blocked package
+# fails the job before any of its code runs.
+#
+# SafeDep Cloud credentials, pick one:
+#   OIDC (recommended, no stored key): set the repo VARIABLE SAFEDEP_TENANT_ID.
+#     A tenant admin links the SafeDep GitHub App and adds a workload identity
+#     rule for this repo first.
+#   API key: set the repo SECRETS SAFEDEP_API_KEY and SAFEDEP_TENANT_ID.
+# With neither, pmg still blocks malware, it just doesn't report to the cloud.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # OIDC exchange for SafeDep Cloud; unused in API key mode
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # vars.* for OIDC, secrets.* for the API key setup
+  SAFEDEP_TENANT_ID: ${{ vars.SAFEDEP_TENANT_ID || secrets.SAFEDEP_TENANT_ID }}
+
+jobs:
+  node:
+    name: app-node
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app-node
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Guard package installs (pmg)
+        uses: safedep/pmg@2551523c3d610db677ecf176688c01c9c59e0300 # v2
+        with:
+          tenant-id: ${{ env.SAFEDEP_TENANT_ID }}
+          api-key: ${{ secrets.SAFEDEP_API_KEY }} # empty -> OIDC mode
+
+      # No `cache: npm` on purpose: a tarball restored from the Actions cache
+      # never crosses the network, so pmg can't check it. Every run downloads,
+      # every download is checked. Turn caching on only if you accept that gap.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: node --check server.js
+
+      - name: Test
+        run: npm test
+
+  python:
+    name: app-python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app-python
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Guard package installs (pmg)
+        uses: safedep/pmg@2551523c3d610db677ecf176688c01c9c59e0300 # v2
+        with:
+          tenant-id: ${{ env.SAFEDEP_TENANT_ID }}
+          api-key: ${{ secrets.SAFEDEP_API_KEY }}
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Lint
+        run: python -m compileall -q .
+
+      - name: Smoke test
+        run: python -c "import app; c = app.app.test_client(); assert c.get('/health').data == b'ok'; print('ok')"

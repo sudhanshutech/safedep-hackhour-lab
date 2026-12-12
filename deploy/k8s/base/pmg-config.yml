@@ -1,0 +1,14 @@
+# pmg managed (global) config, mounted at /etc/safedep/pmg/config.yml.
+# Keys not set here come from pmg's built-in defaults.
+#
+# global_lockdown: environment variables and CLI flags can't change these
+# values, so nothing running in the pod (including an AI agent) can turn
+# pmg off, skip the cooldown, or set PMG_INSECURE_INSTALLATION.
+global_lockdown: true
+
+cloud:
+  enabled: true
+  # Under lockdown pmg takes the endpoint id only from this file, not from the
+  # Kubernetes environment. Use the same shape pmg derives itself:
+  # k8s:<cluster>/<namespace>/<workload>. Each overlay sets its own.
+  endpoint_id: "k8s:local/default/hackhour-node"
