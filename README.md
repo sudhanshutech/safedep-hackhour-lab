@@ -9,12 +9,16 @@ pr-demos/            ready-made dependency changes to open as PRs
 .github/workflows/   pmg in CI + a manual "attack simulation" workflow
 mcp/                 SafeDep MCP config for Cursor / VS Code
 policy/              pmg config template, for reference
+docker/              Dockerfiles with pmg baked in (node + python)
+k8s/                 Kubernetes Jobs and a pod that install through pmg
 ```
 
 | Where the install happens | What protects it |
 |---|---|
 | Your terminal, your AI agent's terminal | pmg |
 | GitHub Actions | `safedep/pmg` action |
+| `docker build` and containers | pmg inside the image |
+| Kubernetes pods | pmg in the pod, reported per workload |
 | Pull requests | SafeDep GitHub App |
 | Agent deciding what to install | SafeDep MCP |
 | All of the above, one rulebook | SafeDep Cloud policy |
@@ -164,13 +168,13 @@ Push this repo to your GitHub:
 
 ```bash
 cd ~/Projects/Work/dev-work/safedep-hackhour-lab
-git init -b main
+git init -b master
 git add -A
 git commit -m "SafeDep hack hour lab"
 gh repo create safedep-hackhour-lab --public --source . --push
 ```
 
-Without gh: create an empty repo on github.com, then `git remote add origin git@github.com:<you>/safedep-hackhour-lab.git && git push -u origin main`.
+Without gh: create an empty repo on github.com, then `git remote add origin git@github.com:<you>/safedep-hackhour-lab.git && git push -u origin master`.
 
 Optional, for cloud reporting from CI:
 
@@ -210,7 +214,7 @@ cp -R pr-demos/malicious-npm/. .
 git add -A && git commit -m "add safedep-test-pkg"
 git push -u origin demo/malicious-npm
 gh pr create --fill
-git checkout main
+git checkout master
 ```
 
 Same pattern for the others, swap the folder name:
@@ -226,7 +230,94 @@ The lockfiles are ready-made because generating them on a laptop means downloadi
 
 To block merges, mark the SafeDep check as required in branch protection.
 
-## 8. AI agents
+## 8. Docker builds
+
+A host shim can't see installs inside `docker build`: each `RUN` is its own container. So pmg goes into the image. `docker/Dockerfile.node` and `docker/Dockerfile.python` copy the binary from `ghcr.io/safedep/pmg`, run `pmg setup install --system`, and put the shim dir first on `PATH`. After that, plain `npm ci` / `pip install` lines are checked, during the build and in any container started from the image.
+
+From the repo root:
+
+```bash
+docker build -f docker/Dockerfile.node -t hackhour-node:pmg .
+docker build -f docker/Dockerfile.python -t hackhour-python:pmg .
+```
+
+Make the build install the test package:
+
+```bash
+docker build -f docker/Dockerfile.node --build-arg DEMO_MALWARE=1 -t hackhour-node:bad .
+docker build -f docker/Dockerfile.python --build-arg DEMO_MALWARE=1 -t hackhour-python:bad .
+```
+
+The build stops at that `RUN` step with pmg's "Malicious package blocked" message and no image gets tagged.
+
+Report the build to SafeDep Cloud (shows up as endpoint `docker:hackhour-node`). The key is passed as a build secret, so it never lands in an image layer:
+
+```bash
+export SAFEDEP_API_KEY='...' SAFEDEP_TENANT_ID='...'
+docker build -f docker/Dockerfile.node --build-arg DEMO_MALWARE=1 \
+  --secret id=safedep_api_key,env=SAFEDEP_API_KEY \
+  --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID \
+  -t hackhour-node:bad .
+```
+
+The image also protects runtime installs:
+
+```bash
+docker run --rm hackhour-node:pmg sh -c 'command -v npm; cd /tmp && npm init -y >/dev/null && npm install safedep-test-pkg@0.1.3'
+```
+
+`command -v npm` prints `/usr/local/lib/pmg/bin/npm`, and the install is blocked.
+
+In CI, `.github/workflows/docker-build.yml` builds both images on every push/PR that touches them. To see a blocked build in Actions: `gh workflow run "Docker build (pmg in image)" -f demo_malware=true`.
+
+Use the full `node:22` / `python:3.12` base images, not `-slim`. Slim images ship without CA certificates, and pmg can't verify the registry's TLS without them (npm reports `socket hang up`).
+
+## 9. Kubernetes
+
+pmg detects it's in a pod and groups events per workload: `k8s:<cluster>/<namespace>/<workload>`. You don't set an endpoint ID per pod.
+
+Local cluster with kind (needs Docker):
+
+```bash
+curl -Lo kind https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-amd64 && chmod +x kind && sudo mv kind /usr/local/bin/
+curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" && chmod +x kubectl && sudo mv kubectl /usr/local/bin/
+
+kind create cluster --name pmg-lab
+kubectl apply -f k8s/namespace.yaml
+kubectl -n payments create secret generic safedep-cloud \
+  --from-literal=SAFEDEP_API_KEY='<real key>' \
+  --from-literal=SAFEDEP_TENANT_ID='<real tenant>'
+```
+
+Replace both values. A literal `<real key>` gets `authorization_failed` at sync.
+
+Jobs in stock images (an init container copies pmg in):
+
+```bash
+kubectl apply -f k8s/npm-job.yaml       # workload payments/checkout
+kubectl apply -f k8s/pip-job.yaml       # workload payments/ml-train
+kubectl -n payments get pods -w
+kubectl -n payments logs job/checkout-build -c build
+kubectl -n payments logs job/ml-train -c train
+```
+
+Each log shows the clean install, `✗ Malicious package blocked`, then the sync. The pod status is `Completed` when the sync worked, `Error` when it didn't.
+
+A pod running the pmg-baked image from step 8, standing in for an agent installing at runtime. Its script has no `pmg` prefix, just `npm install`:
+
+```bash
+kind load docker-image hackhour-node:pmg --name pmg-lab
+kubectl apply -f k8s/agent-runtime-pod.yaml
+kubectl -n payments logs -f coding-agent
+```
+
+In app.safedep.io you'll see cluster `pmg-lab` with workloads `payments/checkout`, `payments/ml-train` and `payments/coding-agent`.
+
+Re-run a Job: `kubectl -n payments delete job checkout-build && kubectl apply -f k8s/npm-job.yaml`. Re-run the pod: `kubectl -n payments delete pod coding-agent` then apply again.
+
+Clean up: `kind delete cluster --name pmg-lab`.
+
+## 10. AI agents
 
 pmg already covers them: an agent runs `npm install` in a shell, pmg intercepts. Open Claude Code / Cursor in this repo and ask it to "add safedep-test-pkg@0.1.3 to app-node and install it".
 
@@ -247,14 +338,15 @@ claude mcp add -s user --transport http safedep \
 
 Cursor / VS Code: copy from `mcp/`. Then ask the agent "Install the npm package safedep-test-pkg". It should check and refuse.
 
-## 9. See it all
+## 11. See it all
 
-app.safedep.io: laptop blocks, CI endpoints, PR scans, policy hits in one place.
+app.safedep.io: laptop blocks, CI endpoints, Docker builds, Kubernetes workloads, PR scans and policy hits in one place.
 
 ## Cleanup
 
 ```bash
 rm -rf /tmp/pmg-npm /tmp/pmg-pip /tmp/pmg-cooldown /tmp/pmg-policy
+kind delete cluster --name pmg-lab
 pmg cloud logout
 pmg setup remove                   # add --config-file to drop config too
 ```
@@ -269,5 +361,7 @@ pmg setup remove                   # add --config-file to drop config too
 | `pmg cloud sync` rejects key | The error names the credential source. Run `pmg cloud login` again. |
 | Cloud rule not applied | `pmg cloud sync --require-policy` |
 | TLS errors behind a corporate proxy | `pmg setup cert install` |
+| `socket hang up` in a container or pod | Slim base image with no CA certificates. Use `node:22` / `python:3.12`. |
+| Pod `CreateContainerConfigError` | `safedep-cloud` Secret missing in the `payments` namespace |
 
 Docs: [pmg](https://github.com/safedep/pmg) · [GitHub App](https://docs.safedep.io/apps/github/overview) · [MCP](https://docs.safedep.io/apps/mcp/overview)

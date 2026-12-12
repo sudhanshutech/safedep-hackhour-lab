@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1
+# app-python image with pmg baked in. Same idea as Dockerfile.node, for pip.
+#
+#   docker build -f docker/Dockerfile.python -t hackhour-python:pmg .
+#   docker build -f docker/Dockerfile.python --build-arg DEMO_MALWARE=1 -t hackhour-python:bad .
+
+FROM ghcr.io/safedep/pmg:latest AS pmg
+
+# Full python image: it ships CA certificates (python:3.12-slim does not).
+FROM python:3.12
+
+COPY --from=pmg /opt/safedep/pmg/bin/pmg /usr/local/bin/pmg
+RUN pmg setup install --system && pmg version
+ENV PATH="/usr/local/lib/pmg/bin:${PATH}"
+
+WORKDIR /app
+COPY app-python/requirements.txt ./
+
+ARG DEMO_MALWARE=0
+RUN --mount=type=secret,id=safedep_api_key,env=SAFEDEP_API_KEY \
+    --mount=type=secret,id=safedep_tenant_id,env=SAFEDEP_TENANT_ID \
+    if [ -n "${SAFEDEP_API_KEY:-}" ]; then export PMG_CLOUD_ENABLED=true; fi; \
+    export PMG_CLOUD_ENDPOINT_ID=docker:hackhour-python; \
+    rc=0; \
+    pip install --no-cache-dir -r requirements.txt || rc=$?; \
+    if [ "$DEMO_MALWARE" = "1" ] && [ "$rc" = "0" ]; then \
+      echo "--- DEMO_MALWARE=1: installing safedep-test-pkg"; \
+      pip install --no-cache-dir safedep-test-pkg==0.0.4 || rc=$?; \
+    fi; \
+    if [ -n "${SAFEDEP_API_KEY:-}" ]; then pmg cloud sync --timeout 60s || true; fi; \
+    exit $rc
+
+COPY app-python/ ./
+EXPOSE 5000
+CMD ["python", "app.py"]

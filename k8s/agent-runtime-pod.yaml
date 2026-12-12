@@ -1,0 +1,38 @@
+# Runs the image built from docker/Dockerfile.node (pmg baked in, shims on PATH).
+# Stands in for an agent or notebook pod that installs packages at runtime.
+# No `pmg` prefix anywhere: plain `npm install` is intercepted by the shim.
+#
+# Load the image into kind first:
+#   kind load docker-image hackhour-node:pmg --name pmg-lab
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coding-agent
+  namespace: payments
+  labels: { app: coding-agent }
+spec:
+  restartPolicy: Never
+  containers:
+    - name: agent
+      image: hackhour-node:pmg
+      imagePullPolicy: Never       # use the image loaded into kind
+      envFrom:
+        - secretRef: { name: safedep-cloud }
+      env:
+        - { name: PMG_CLOUD_ENABLED, value: "true" }
+        - { name: KUBE_CLUSTER_NAME, value: pmg-lab }
+        - { name: KUBE_WORKLOAD_NAME, value: coding-agent }
+        - { name: KUBE_WORKLOAD_KIND, value: Pod }
+        - name: KUBE_POD_NAME
+          valueFrom: { fieldRef: { fieldPath: metadata.name } }
+        - name: KUBE_POD_UID
+          valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+      command: ["bash", "-c"]
+      args:
+        - |
+          echo "npm resolves to: $(command -v npm)"
+          mkdir -p /tmp/agent && cd /tmp/agent && npm init -y >/dev/null
+          echo "--- agent installs a package it was told about"
+          npm install --prefer-online safedep-test-pkg@0.1.3 || true
+          echo "--- sync events to SafeDep Cloud"
+          pmg cloud sync --timeout 60s

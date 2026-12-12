@@ -1,0 +1,48 @@
+# Same as npm-job.yaml, for PyPI. Shows as workload payments/ml-train.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ml-train
+  namespace: payments
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      volumes:
+        - name: pmg-bin
+          emptyDir: {}
+      initContainers:
+        - name: get-pmg
+          image: ghcr.io/safedep/pmg:latest
+          command: ["sh", "-c", "cp /opt/safedep/pmg/bin/pmg /pmg/pmg && /pmg/pmg version"]
+          volumeMounts:
+            - { name: pmg-bin, mountPath: /pmg }
+      containers:
+        - name: train
+          image: python:3.12        # not -slim: pmg needs the CA certificates
+          envFrom:
+            - secretRef: { name: safedep-cloud }
+          env:
+            - { name: PMG_CLOUD_ENABLED, value: "true" }
+            - { name: KUBE_CLUSTER_NAME, value: pmg-lab }
+            - { name: KUBE_WORKLOAD_NAME, value: ml-train }
+            - { name: KUBE_WORKLOAD_KIND, value: Job }
+            - name: KUBE_POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: KUBE_POD_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+          volumeMounts:
+            - { name: pmg-bin, mountPath: /pmg }
+          command: ["bash", "-c"]
+          args:
+            - |
+              export PATH=/pmg:$PATH
+              python -m venv /venv && . /venv/bin/activate
+              echo "--- clean install (allowed)"
+              pmg pip install --no-cache-dir requests==2.32.3
+              echo "--- malicious test package (should be blocked)"
+              pmg pip install --no-cache-dir safedep-test-pkg==0.0.4 || true
+              echo "--- sync events to SafeDep Cloud"
+              pmg cloud sync --timeout 60s

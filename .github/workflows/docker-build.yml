@@ -1,0 +1,51 @@
+# Builds both images. pmg is baked into each image (docker/Dockerfile.*), so
+# every npm/pip install in the build goes through it, with no changes to the RUN lines.
+# Run manually with demo_malware=true to watch the build fail on safedep-test-pkg.
+#
+# Optional repo secrets SAFEDEP_API_KEY / SAFEDEP_TENANT_ID: builds then report
+# to SafeDep Cloud as endpoints docker:hackhour-node and docker:hackhour-python.
+name: Docker build (pmg in image)
+
+on:
+  push:
+    branches: [main, master]
+    paths: ["docker/**", "app-node/**", "app-python/**", ".github/workflows/docker-build.yml"]
+  pull_request:
+    paths: ["docker/**", "app-node/**", "app-python/**", ".github/workflows/docker-build.yml"]
+  workflow_dispatch:
+    inputs:
+      demo_malware:
+        description: Also install safedep-test-pkg during the build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [node, python]
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build ${{ matrix.app }}
+        env:
+          SAFEDEP_API_KEY: ${{ secrets.SAFEDEP_API_KEY }}
+          SAFEDEP_TENANT_ID: ${{ secrets.SAFEDEP_TENANT_ID }}
+          DEMO: ${{ inputs.demo_malware && '1' || '0' }}
+        run: |
+          secrets=()
+          if [ -n "$SAFEDEP_API_KEY" ] && [ -n "$SAFEDEP_TENANT_ID" ]; then
+            secrets=(--secret id=safedep_api_key,env=SAFEDEP_API_KEY
+                     --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID)
+          fi
+          docker build \
+            -f docker/Dockerfile.${{ matrix.app }} \
+            --build-arg DEMO_MALWARE="$DEMO" \
+            "${secrets[@]}" \
+            --progress=plain \
+            -t hackhour-${{ matrix.app }}:pmg .

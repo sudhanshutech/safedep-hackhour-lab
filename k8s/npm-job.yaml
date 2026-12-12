@@ -1,0 +1,49 @@
+# A build-style Job in a stock node image. pmg is copied in by an init container.
+# Shows in SafeDep Cloud as cluster pmg-lab, workload payments/checkout.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: checkout-build
+  namespace: payments
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      volumes:
+        - name: pmg-bin
+          emptyDir: {}
+      initContainers:
+        - name: get-pmg
+          image: ghcr.io/safedep/pmg:latest
+          command: ["sh", "-c", "cp /opt/safedep/pmg/bin/pmg /pmg/pmg && /pmg/pmg version"]
+          volumeMounts:
+            - { name: pmg-bin, mountPath: /pmg }
+      containers:
+        - name: build
+          image: node:22            # not -slim: pmg needs the CA certificates
+          envFrom:
+            - secretRef: { name: safedep-cloud }
+          env:
+            - { name: PMG_CLOUD_ENABLED, value: "true" }
+            - { name: KUBE_CLUSTER_NAME, value: pmg-lab }
+            - { name: KUBE_WORKLOAD_NAME, value: checkout }
+            - { name: KUBE_WORKLOAD_KIND, value: Job }
+            - name: KUBE_POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: KUBE_POD_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+          volumeMounts:
+            - { name: pmg-bin, mountPath: /pmg }
+          command: ["bash", "-c"]
+          args:
+            - |
+              export PATH=/pmg:$PATH
+              mkdir -p /work && cd /work && npm init -y >/dev/null
+              echo "--- clean install (allowed)"
+              pmg npm install --prefer-online express@4.21.2
+              echo "--- malicious test package (should be blocked)"
+              pmg npm install --prefer-online safedep-test-pkg@0.1.3 || true
+              echo "--- sync events to SafeDep Cloud"
+              pmg cloud sync --timeout 60s

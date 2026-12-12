@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+# app-node image with pmg baked in. Every npm/pip install in this image goes
+# through pmg: during `docker build` and later, when a container (or a
+# Kubernetes pod) runs an install at runtime.
+#
+# Build from the repo root:
+#   docker build -f docker/Dockerfile.node -t hackhour-node:pmg .
+# Demo a blocked package during the build:
+#   docker build -f docker/Dockerfile.node --build-arg DEMO_MALWARE=1 -t hackhour-node:bad .
+# Send the build's events to SafeDep Cloud:
+#   docker build -f docker/Dockerfile.node \
+#     --secret id=safedep_api_key,env=SAFEDEP_API_KEY \
+#     --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID -t hackhour-node:pmg .
+
+FROM ghcr.io/safedep/pmg:latest AS pmg
+
+# Full node image: it ships CA certificates, which pmg needs (node:22-slim does not).
+FROM node:22
+
+COPY --from=pmg /opt/safedep/pmg/bin/pmg /usr/local/bin/pmg
+# System install puts npm/pip/yarn/pnpm shims in /usr/local/lib/pmg/bin for every user.
+RUN pmg setup install --system && pmg version
+# RUN does not load /etc/profile.d, so the shim dir has to lead PATH here.
+ENV PATH="/usr/local/lib/pmg/bin:${PATH}"
+
+WORKDIR /app
+COPY app-node/package.json app-node/package-lock.json ./
+
+ARG DEMO_MALWARE=0
+# Secrets are only mounted for this one step and never land in the image.
+# The endpoint ID is set here, not with ENV, so a pod running this image later
+# still gets its own k8s:<namespace>/<workload> identity.
+RUN --mount=type=secret,id=safedep_api_key,env=SAFEDEP_API_KEY \
+    --mount=type=secret,id=safedep_tenant_id,env=SAFEDEP_TENANT_ID \
+    if [ -n "${SAFEDEP_API_KEY:-}" ]; then export PMG_CLOUD_ENABLED=true; fi; \
+    export PMG_CLOUD_ENDPOINT_ID=docker:hackhour-node; \
+    rc=0; \
+    npm ci --no-audit --no-fund || rc=$?; \
+    if [ "$DEMO_MALWARE" = "1" ] && [ "$rc" = "0" ]; then \
+      echo "--- DEMO_MALWARE=1: installing safedep-test-pkg"; \
+      npm install --no-audit --no-fund safedep-test-pkg@0.1.3 || rc=$?; \
+    fi; \
+    if [ -n "${SAFEDEP_API_KEY:-}" ]; then pmg cloud sync --timeout 60s || true; fi; \
+    exit $rc
+
+COPY app-node/ ./
+EXPOSE 3000
+CMD ["node", "server.js"]
