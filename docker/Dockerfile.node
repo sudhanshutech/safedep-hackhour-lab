@@ -1,16 +1,11 @@
 # syntax=docker/dockerfile:1
-# app-node image with pmg baked in. Every npm/pip install in this image goes
-# through pmg: during `docker build` and later, when a container (or a
-# Kubernetes pod) runs an install at runtime.
+# app-node image with pmg baked in. Every npm install in this image goes
+# through pmg: during `docker build` and later inside containers and pods.
 #
-# Build from the repo root:
 #   docker build -f docker/Dockerfile.node -t hackhour-node:pmg .
-# Demo a blocked package during the build:
-#   docker build -f docker/Dockerfile.node --build-arg DEMO_MALWARE=1 -t hackhour-node:bad .
-# Send the build's events to SafeDep Cloud:
-#   docker build -f docker/Dockerfile.node \
+#   docker build -f docker/Dockerfile.node --build-arg DEMO_MALWARE=1 \
 #     --secret id=safedep_api_key,env=SAFEDEP_API_KEY \
-#     --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID -t hackhour-node:pmg .
+#     --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID -t hackhour-node:bad .
 
 FROM ghcr.io/safedep/pmg:latest AS pmg
 
@@ -18,18 +13,14 @@ FROM ghcr.io/safedep/pmg:latest AS pmg
 FROM node:22
 
 COPY --from=pmg /opt/safedep/pmg/bin/pmg /usr/local/bin/pmg
-# System install puts npm/pip/yarn/pnpm shims in /usr/local/lib/pmg/bin for every user.
 RUN pmg setup install --system && pmg version
-# RUN does not load /etc/profile.d, so the shim dir has to lead PATH here.
 ENV PATH="/usr/local/lib/pmg/bin:${PATH}"
 
 WORKDIR /app
 COPY app-node/package.json app-node/package-lock.json ./
 
 ARG DEMO_MALWARE=0
-# Secrets are only mounted for this one step and never land in the image.
-# The endpoint ID is set here, not with ENV, so a pod running this image later
-# still gets its own k8s:<namespace>/<workload> identity.
+# Secrets exist only during this step and never land in the image.
 RUN --mount=type=secret,id=safedep_api_key,env=SAFEDEP_API_KEY \
     --mount=type=secret,id=safedep_tenant_id,env=SAFEDEP_TENANT_ID \
     if [ -n "${SAFEDEP_API_KEY:-}" ]; then export PMG_CLOUD_ENABLED=true; fi; \
@@ -40,7 +31,12 @@ RUN --mount=type=secret,id=safedep_api_key,env=SAFEDEP_API_KEY \
       echo "--- DEMO_MALWARE=1: installing safedep-test-pkg"; \
       npm install --no-audit --no-fund safedep-test-pkg@0.1.3 || rc=$?; \
     fi; \
-    if [ -n "${SAFEDEP_API_KEY:-}" ]; then pmg cloud sync --timeout 60s || true; fi; \
+    if [ -n "${SAFEDEP_API_KEY:-}" ] && [ -n "${SAFEDEP_TENANT_ID:-}" ]; then \
+      echo "--- syncing events to SafeDep Cloud as docker:hackhour-node"; \
+      pmg cloud sync --timeout 60s && echo "--- sync OK" || echo "--- sync FAILED (see above)"; \
+    else \
+      echo "--- no SafeDep secrets passed, skipping cloud sync"; \
+    fi; \
     exit $rc
 
 COPY app-node/ ./
