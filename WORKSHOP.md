@@ -11,7 +11,7 @@ You'll set up four layers and watch each one block a package:
 | GitHub Actions | `safedep/pmg` action |
 | Docker builds and Kubernetes pods | pmg inside the image / pod |
 
-All of them report to one dashboard at [app.safedep.io](https://app.safedep.io) and follow one policy.
+All of them report to one dashboard at [app.safedep.io](https://app.safedep.io) and follow one policy. One command, `safedep setup install`, sets up your machine.
 
 **Test package:** `safedep-test-pkg` (npm `0.1.3`, PyPI `0.0.4`). It's harmless, but SafeDep marks it as malicious so you can see a real block without running real malware.
 
@@ -25,7 +25,7 @@ You need:
 - Node.js 18+ and/or Python 3 (on Ubuntu/WSL also `sudo apt install python3-venv`)
 - git, and optionally the [GitHub CLI](https://cli.github.com) (`gh`)
 - A GitHub account
-- A SafeDep account: sign up at [app.safedep.io](https://app.safedep.io) and start the free trial
+- No SafeDep account needed up front: the setup command in step 1 signs you up and starts the free trial
 
 Get your own copy of this repo:
 
@@ -41,31 +41,41 @@ gh repo set-default <you>/safedep-hackhour-lab   # so PRs and secrets go to your
 
 3. In your fork, open the **Actions** tab and click **Enable workflows**. Forks have Actions turned off by default.
 
-Get your API key and tenant ID from app.safedep.io → **Settings → API Keys**, and keep them in a local `.env` file. It's gitignored, so it won't be committed.
-
-```bash
-cp .env.example .env
-nano .env                     # fill in SAFEDEP_API_KEY and SAFEDEP_TENANT_ID
-set -a; source .env; set +a   # run this in every new terminal
-```
-
-Never paste the key into a command line or commit it. Use the variables.
-
 ---
 
-## 1. Dev machine: install pmg
+## 1. Set up SafeDep on your machine
+
+Install the SafeDep CLI, then let it set everything up:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/safedep/pmg/main/install.sh | sh
-pmg setup install
+curl -fsSL https://pkg.safedep.io/cli | sh
+safedep setup install
+```
+
+Windows PowerShell: `irm https://pkg.safedep.io/cli.ps1 | iex`. Homebrew: `brew install safedep/tap/cli`. npm: `npm install -g @safedep/cli`.
+
+`safedep setup install` shows a plan and asks before it changes anything. It:
+
+- signs you in to SafeDep Cloud, or creates your account, and starts the free trial
+- installs **pmg** (package guard) and **vet** for your user, no sudo needed
+- turns pmg on for npm, pip, pnpm, yarn and the other package managers, connected to the cloud
+- runs a first **vet endpoint audit** of the packages on your machine, syncs it, and adds a daily audit
+- adds the SafeDep MCP server to every AI coding agent it finds (Claude Code, Cursor, VS Code, ...)
+
+Then open a new terminal so the package manager wrappers load, and check:
+
+```bash
 exec $SHELL -l
-pmg setup doctor
+safedep setup status          # should say compliant
 type npm                      # should show the pmg wrapper
 ```
 
-Other ways to install: `brew install safedep/tap/pmg`, `npm i -g @safedep/pmg`, or on Windows `choco install pmg`.
+If the setup stops with:
 
-`pmg setup install` wraps npm, pip, pnpm, yarn, bun, uv and poetry in your shell. You keep typing the same commands. `OFF` in `doctor` means an optional feature, not a failure.
+- **`EXISTING_INSTALL`**: you already have pmg or vet from another install. Run the commands it prints to remove that copy, then run `safedep setup install` again.
+- **`NO_KEYCHAIN`** (common on WSL and Linux servers): there's no OS keychain. Run `safedep setup install --insecure-keychain-fallback`, which keeps the credential in a file only you can read.
+
+Run `safedep setup install` again at any time to repair the setup.
 
 ## 2. Block a malicious package
 
@@ -105,13 +115,11 @@ Open your agent in this repo and ask:
 
 The agent's install gets blocked, and the agent sees the failure. Events from Claude Code are tagged with the agent's name in the dashboard.
 
-Optional: let the agent check packages *before* deciding to install them, with the SafeDep MCP server:
+`safedep setup install` also added the SafeDep MCP server to your agents, so the agent can check a package *before* it decides to install it. Restart the agent, then ask:
 
-```bash
-npx @safedep/cli setup mcp install
-```
+> Is the npm package safedep-test-pkg safe to install?
 
-Manual config for Claude Code, Cursor and VS Code is in [`mcp/`](mcp/).
+Check which agents are set up with `safedep protect mcp status`. If you installed an agent after the setup, run `safedep setup install` again. Manual config is in [`mcp/`](mcp/).
 
 ## 4. Dependency cooldown
 
@@ -133,15 +141,31 @@ npm install --no-cache --prefer-online --ignore-scripts vite                   #
 
 Change the window with `pmg config set dependency_cooldown.days 7`.
 
-## 5. Send events to SafeDep Cloud
+## 5. See it in SafeDep Cloud
+
+pmg is already connected to the cloud. It syncs in the background, so to push the events from steps 2–4 right away, run:
 
 ```bash
-pmg config set cloud.enabled true
-pmg cloud login --from-env      # uses SAFEDEP_API_KEY / SAFEDEP_TENANT_ID from .env
 pmg cloud sync
 ```
 
-Open app.safedep.io. Your machine shows up with the blocks from steps 2–4. From now on pmg syncs in the background.
+Open [app.safedep.io](https://app.safedep.io): your machine shows up with its blocks and the vet audit of its packages. Or stay in the terminal:
+
+```bash
+safedep endpoint list
+safedep endpoint list --blocked
+```
+
+For the next steps (CI, Docker, Kubernetes) you need an API key as a variable. Create one at app.safedep.io → **Settings → API Keys** and keep it in a local `.env` file. It's gitignored, so it won't be committed.
+
+```bash
+cd ~/safedep-hackhour-lab
+cp .env.example .env
+nano .env                     # fill in SAFEDEP_API_KEY and SAFEDEP_TENANT_ID
+set -a; source .env; set +a   # run this in every new terminal
+```
+
+Never paste the key into a command line or commit it. Use the variables.
 
 ## 6. Pull requests: SafeDep GitHub App
 
@@ -274,7 +298,12 @@ In the dashboard: cluster `pmg-lab` with workloads `payments/checkout`, `payment
 
 ## 9. One policy for every layer
 
-1. In app.safedep.io, add a **block** rule for `pkg:npm/left-pad`.
+1. Block a clean package for your whole tenant. Use the CLI, or add the rule on the policy page at app.safedep.io:
+
+```bash
+safedep policy rule create --block pkg:npm/left-pad --reason "hack hour: blocked by policy"
+```
+
 2. Enforce it on your machine:
 
 ```bash
@@ -284,21 +313,24 @@ npm install --no-cache --prefer-online left-pad@1.3.0      # blocked by your pol
 ```
 
 3. Same rule on a PR: open the `policy-block` PR from step 6. It now fails.
-4. Delete the rule (or change it to trust), run `pmg cloud sync`, and install again. It goes through.
+4. Remove the rule, sync, and install again. It goes through:
 
-A cloud block rule overrides local exceptions. A trust rule never lets verified malware through.
-
-Prefer a local-only rule? Edit `pmg config edit` and add:
-
-```yaml
-blocked_packages:
-  - purl: pkg:npm/left-pad
-    reason: "blocked by local policy"
+```bash
+safedep policy rule list --effect block                    # note the rule id
+safedep policy rule delete <rule-id> --reason "demo done"
+pmg cloud sync --require-policy
 ```
+
+A block rule overrides local exceptions. A trust rule (`safedep policy rule create --trust ...`) can waive a cooldown or a non-verified finding, but never verified malware.
 
 ## 10. See everything in one place
 
-At app.safedep.io you can now see your laptop, your agent, CI runs, Docker builds, Kubernetes workloads, PR scans and policy hits, all in one view.
+At app.safedep.io you can now see your laptop, your agent, CI runs, Docker builds, Kubernetes workloads, PR scans and policy hits, all in one view. From the terminal:
+
+```bash
+safedep endpoint list                  # every machine, CI job, image and workload
+safedep policy decision list           # what the policy blocked, and where
+```
 
 ---
 
@@ -307,9 +339,12 @@ At app.safedep.io you can now see your laptop, your agent, CI runs, Docker build
 | Problem | Fix |
 |---|---|
 | Test package installs without a block | Cache. `npm cache clean --force` / `pip cache purge`, retry with `--no-cache`. Check `type npm` shows pmg. |
-| `pmg: command not found` | `export PATH="$HOME/.local/bin:$PATH"` |
+| `safedep: command not found` | Open a new terminal, or `exec $SHELL -l` |
+| Setup stops with `EXISTING_INSTALL` | Run the removal commands it prints, then `safedep setup install` again |
+| Setup stops with `NO_KEYCHAIN` | `safedep setup install --insecure-keychain-fallback` |
+| Anything looks off on your machine | `safedep setup status`, then `safedep setup install` to repair |
 | venv fails on Ubuntu/WSL | `sudo apt install python3-venv` |
-| `authorization_failed` on sync | Wrong key or tenant. Check `.env`, then `pmg cloud login --from-env`. |
+| `authorization_failed` in Docker/Kubernetes/CI | Wrong key or tenant in `.env` or the Secret. Create a new key and set it again. |
 | Cloud rule not applied yet | `pmg cloud sync --require-policy` (otherwise pmg refreshes every ~5 min) |
 | `socket hang up` in Docker/Kubernetes | Slim base image without CA certificates. Use `node:22` / `python:3.12`. |
 | Pod `CreateContainerConfigError` | The `safedep-cloud` Secret is missing in the `payments` namespace |
@@ -322,13 +357,14 @@ At app.safedep.io you can now see your laptop, your agent, CI runs, Docker build
 ```bash
 rm -rf /tmp/pmg-npm /tmp/pmg-pip /tmp/pmg-cooldown /tmp/pmg-policy
 kind delete cluster --name pmg-lab
-pmg cloud logout
-pmg setup remove                 # removes the shell setup; add --config-file to remove config too
+safedep setup uninstall          # removes pmg, vet, the shell setup and the MCP entries
 ```
 
 ## Links
 
+- SafeDep CLI: https://github.com/safedep/cli
 - pmg (open source): https://github.com/safedep/pmg
+- vet (open source): https://github.com/safedep/vet
 - SafeDep docs: https://docs.safedep.io
 - GitHub App: https://docs.safedep.io/apps/github/overview
 - MCP server: https://docs.safedep.io/apps/mcp/overview
