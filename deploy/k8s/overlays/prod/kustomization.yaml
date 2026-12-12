@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: payments-prod
+resources:
+  - namespace.yaml
+  - ../../base
+replicas:
+  - name: hackhour-node
+    count: 2
+images:
+  # The release workflow prints the exact tag. Update with:
+  #   kustomize edit set image hackhour-node=ghcr.io/<owner>/hackhour-node:<tag>
+  - name: hackhour-node
+    newName: ghcr.io/sudhanshudasgupta-cyber/hackhour-node
+    newTag: latest
+configMapGenerator:
+  - name: pmg-managed-config
+    behavior: replace
+    files:
+      - config.yml=pmg-config.yml
+patches:
+  - target: { kind: Deployment, name: hackhour-node }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: KUBE_CLUSTER_NAME, value: pmg-lab }

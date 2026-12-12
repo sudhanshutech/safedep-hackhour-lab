@@ -1,0 +1,7 @@
+# Same as base, with the prod endpoint id: cluster pmg-lab, namespace
+# payments-prod, workload hackhour-node.
+global_lockdown: true
+
+cloud:
+  enabled: true
+  endpoint_id: "k8s:pmg-lab/payments-prod/hackhour-node"

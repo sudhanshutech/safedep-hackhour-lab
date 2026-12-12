@@ -1,4 +1,4 @@
-# Builds both images. pmg is baked into each image (docker/Dockerfile.*), so
+# Builds both images. pmg is baked into each image (docker/demo/Dockerfile.*), so
 # every npm/pip install in the build goes through it, with no changes to the RUN lines.
 # Run manually with demo_malware=true to watch the build fail on safedep-test-pkg.
 #
@@ -9,9 +9,9 @@ name: Docker build (pmg in image)
 on:
   push:
     branches: [main, master]
-    paths: ["docker/**", "app-node/**", "app-python/**", ".github/workflows/docker-build.yml"]
+    paths: ["docker/demo/**", "app-node/**", "app-python/**", ".github/workflows/demo-docker-build.yml"]
   pull_request:
-    paths: ["docker/**", "app-node/**", "app-python/**", ".github/workflows/docker-build.yml"]
+    paths: ["docker/demo/**", "app-node/**", "app-python/**", ".github/workflows/demo-docker-build.yml"]
   workflow_dispatch:
     inputs:
       demo_malware:
@@ -31,7 +31,7 @@ jobs:
       matrix:
         app: [node, python]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: docker build ${{ matrix.app }}
         env:
           SAFEDEP_API_KEY: ${{ secrets.SAFEDEP_API_KEY }}
@@ -40,11 +40,11 @@ jobs:
         run: |
           secrets=()
           if [ -n "$SAFEDEP_API_KEY" ] && [ -n "$SAFEDEP_TENANT_ID" ]; then
-            secrets=(--secret id=safedep_api_key,env=SAFEDEP_API_KEY
-                     --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID)
+            secrets=(--secret "id=safedep_api_key,env=SAFEDEP_API_KEY"
+                     --secret "id=safedep_tenant_id,env=SAFEDEP_TENANT_ID")
           fi
           docker build \
-            -f docker/Dockerfile.${{ matrix.app }} \
+            -f docker/demo/Dockerfile.${{ matrix.app }} \
             --build-arg DEMO_MALWARE="$DEMO" \
             "${secrets[@]}" \
             --progress=plain \

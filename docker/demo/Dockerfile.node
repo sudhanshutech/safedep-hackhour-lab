@@ -4,11 +4,11 @@
 # Kubernetes pod) runs an install at runtime.
 #
 # Build from the repo root:
-#   docker build -f docker/Dockerfile.node -t hackhour-node:pmg .
+#   docker build -f docker/demo/Dockerfile.node -t hackhour-node:pmg .
 # Demo a blocked package during the build:
-#   docker build -f docker/Dockerfile.node --build-arg DEMO_MALWARE=1 -t hackhour-node:bad .
+#   docker build -f docker/demo/Dockerfile.node --build-arg DEMO_MALWARE=1 -t hackhour-node:bad .
 # Send the build's events to SafeDep Cloud:
-#   docker build -f docker/Dockerfile.node \
+#   docker build -f docker/demo/Dockerfile.node \
 #     --secret id=safedep_api_key,env=SAFEDEP_API_KEY \
 #     --secret id=safedep_tenant_id,env=SAFEDEP_TENANT_ID -t hackhour-node:pmg .
 

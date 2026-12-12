@@ -1,0 +1,72 @@
+# app-node in production. The image is built FROM the pmg base image, so any
+# package install inside the pod (an agent, a plugin loader, a debug session)
+# goes through pmg. The managed config below locks pmg on.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hackhour-node
+  labels: { app.kubernetes.io/name: hackhour-node }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: hackhour-node }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: hackhour-node }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000          # the "node" user of the image
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: hackhour-node   # set per environment by the overlay
+          ports:
+            - { name: http, containerPort: 3000 }
+          envFrom:
+            # SAFEDEP_API_KEY / SAFEDEP_TENANT_ID. Optional: without it pmg still
+            # blocks, it just doesn't report. Create it out of band (see README).
+            - secretRef: { name: safedep-cloud, optional: true }
+          env:
+            - { name: HOME, value: /home/node }
+            # Event context for SafeDep Cloud. Under lockdown these don't move the
+            # endpoint id; that comes from the managed config.
+            - name: KUBE_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: KUBE_POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: KUBE_POD_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+            - { name: KUBE_WORKLOAD_NAME, value: hackhour-node }
+            - { name: KUBE_WORKLOAD_KIND, value: Deployment }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            # Managed pmg config. A read-only ConfigMap mount owned by root is
+            # accepted as the global config, so global_lockdown takes effect.
+            - { name: pmg-config, mountPath: /etc/safedep/pmg, readOnly: true }
+            # Writable scratch for pmg state, npm cache and temp files.
+            - { name: home, mountPath: /home/node }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: pmg-config
+          configMap: { name: pmg-managed-config, defaultMode: 0444 }
+        - name: home
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

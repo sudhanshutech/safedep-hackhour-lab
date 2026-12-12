@@ -1,0 +1,124 @@
+# Production image release: build the base image (pmg inside) and the app image
+# FROM it, then push both to GHCR, tagged with the commit SHA. The app's
+# `npm ci` runs inside `docker build` and goes through pmg in the base image,
+# so a malicious or policy-blocked dependency stops the release before any
+# image is pushed.
+#
+# Cloud reporting: repo secrets SAFEDEP_API_KEY and SAFEDEP_TENANT_ID. The key
+# reaches the build as a BuildKit secret and never lands in a layer. The build
+# shows in SafeDep Cloud as endpoint gh:<owner>/<repo>/release.
+name: Release image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "app-node/**"
+      - "docker/base.Dockerfile"
+      - "docker/app.Dockerfile"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write # push to ghcr.io
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false # never cancel a release half-way through a push
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Image names
+        id: names
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+        run: |
+          owner="${OWNER,,}"   # GHCR paths must be lower case
+          {
+            echo "base=ghcr.io/$owner/hackhour-node-base"
+            echo "app=ghcr.io/$owner/hackhour-node"
+            echo "tag=${SHA::12}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build base image (pmg inside)
+        env:
+          BASE: ${{ steps.names.outputs.base }}
+          TAG: ${{ steps.names.outputs.tag }}
+          SOURCE: https://github.com/${{ github.repository }}
+        run: |
+          docker build -f docker/base.Dockerfile \
+            --label org.opencontainers.image.source="$SOURCE" \
+            -t "$BASE:$TAG" -t "$BASE:22" .
+
+      - name: Build app image (npm ci checked by pmg)
+        env:
+          BASE: ${{ steps.names.outputs.base }}
+          APP: ${{ steps.names.outputs.app }}
+          TAG: ${{ steps.names.outputs.tag }}
+          SOURCE: https://github.com/${{ github.repository }}
+          SAFEDEP_API_KEY: ${{ secrets.SAFEDEP_API_KEY }}
+          SAFEDEP_TENANT_ID: ${{ secrets.SAFEDEP_TENANT_ID }}
+          ENDPOINT: gh:${{ github.repository }}/release
+        run: |
+          secrets=()
+          if [ -n "$SAFEDEP_API_KEY" ] && [ -n "$SAFEDEP_TENANT_ID" ]; then
+            secrets=(--secret "id=safedep_api_key,env=SAFEDEP_API_KEY"
+                     --secret "id=safedep_tenant_id,env=SAFEDEP_TENANT_ID")
+          else
+            echo "::notice::No SafeDep secrets: pmg still blocks, but this build won't report to SafeDep Cloud."
+          fi
+          docker build -f docker/app.Dockerfile \
+            --build-arg BASE_IMAGE="$BASE:$TAG" \
+            --build-arg PMG_ENDPOINT_ID="$ENDPOINT" \
+            "${secrets[@]}" \
+            --label org.opencontainers.image.source="$SOURCE" \
+            --label org.opencontainers.image.revision="${{ github.sha }}" \
+            --progress=plain \
+            -t "$APP:$TAG" -t "$APP:latest" .
+
+      - name: Smoke test the image
+        env:
+          APP: ${{ steps.names.outputs.app }}
+          TAG: ${{ steps.names.outputs.tag }}
+        run: |
+          docker run -d --name smoke -p 3000:3000 "$APP:$TAG"
+          for _ in $(seq 1 20); do curl -fsS localhost:3000/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS localhost:3000/health || { docker logs smoke; exit 1; }
+          echo
+          npm_path=$(docker run --rm --entrypoint sh "$APP:$TAG" -c 'command -v npm')
+          if [ "$npm_path" != "/usr/local/lib/pmg/bin/npm" ]; then
+            echo "::error::npm in the image is $npm_path, not the pmg shim"; exit 1
+          fi
+          echo "npm in the image resolves to the pmg shim"
+          docker rm -f smoke
+
+      - name: Push
+        env:
+          BASE: ${{ steps.names.outputs.base }}
+          APP: ${{ steps.names.outputs.app }}
+          TAG: ${{ steps.names.outputs.tag }}
+        run: |
+          docker push --all-tags "$BASE"
+          docker push --all-tags "$APP"
+          {
+            echo "### Images"
+            echo "- \`$BASE:$TAG\` (also \`:22\`)"
+            echo "- \`$APP:$TAG\` (also \`:latest\`)"
+            echo
+            echo "Deploy: \`cd deploy/k8s/overlays/prod && kustomize edit set image hackhour-node=$APP:$TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"

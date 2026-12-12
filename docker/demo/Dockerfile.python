@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # app-python image with pmg baked in. Same idea as Dockerfile.node, for pip.
 #
-#   docker build -f docker/Dockerfile.python -t hackhour-python:pmg .
-#   docker build -f docker/Dockerfile.python --build-arg DEMO_MALWARE=1 -t hackhour-python:bad .
+#   docker build -f docker/demo/Dockerfile.python -t hackhour-python:pmg .
+#   docker build -f docker/demo/Dockerfile.python --build-arg DEMO_MALWARE=1 -t hackhour-python:bad .
 
 FROM ghcr.io/safedep/pmg:latest AS pmg
 

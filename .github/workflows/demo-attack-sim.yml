@@ -34,17 +34,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: safedep/pmg@089142e28961c08c6f2bde4c4668ca49a3dfa7d6 # v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: safedep/pmg@2551523c3d610db677ecf176688c01c9c59e0300 # v2
         with:
           api-key: ${{ secrets.SAFEDEP_API_KEY }}
           tenant-id: ${{ secrets.SAFEDEP_TENANT_ID }}
           endpoint-id: gh:${{ github.repository }}/attack-sim
           paranoid: ${{ inputs.paranoid }}
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
 
